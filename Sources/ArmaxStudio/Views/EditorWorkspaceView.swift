@@ -130,12 +130,12 @@ struct EditorWorkspaceView: View {
                     }
 
                     Button {
-                        if let url = store.exportActiveProjectRBXLX() {
+                        if let url = store.exportActiveProjectRBXL() {
                             exportURL = url
                             showShareSheet = true
                         }
                     } label: {
-                        Label(".rbxlx", systemImage: "square.and.arrow.up")
+                        Label(".rbxl", systemImage: "square.and.arrow.up")
                             .font(.caption.bold())
                             .padding(.horizontal, 10)
                             .padding(.vertical, 8)

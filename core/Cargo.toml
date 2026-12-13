@@ -1,0 +1,26 @@
+[package]
+name = "armax_core"
+version = "2.0.0"
+edition = "2021"
+license = "MIT"
+description = "ArmaxStudio native Rust engine core: real .rbxl/.rbxlx binary & XML DOM + real Luau VM"
+
+[lib]
+name = "armax_core"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+mlua = { version = "0.11", features = ["luau"] }
+rbx_binary = "3"
+rbx_dom_weak = "4"
+rbx_types = "3"
+rbx_xml = "3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

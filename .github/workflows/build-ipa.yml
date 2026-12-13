@@ -11,18 +11,26 @@ permissions:
 
 jobs:
   build-ios:
-    timeout-minutes: 25
+    timeout-minutes: 30
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+
       - name: Install XcodeGen
         run: brew install xcodegen
 
-      - name: Build ArmaxStudio .ipa
+      - name: Build ArmaxStudio 2.0 .ipa (Rust Luau VM + rbx_binary + iOS)
         env:
           IOS_BUILD_NUMBER: ${{ github.run_number }}
-          ARMAX_VERSION: "1.0.0"
+          ARMAX_VERSION: "2.0.0"
         run: |
           chmod +x scripts/build-ipa.sh
           ./scripts/build-ipa.sh
@@ -50,4 +58,4 @@ jobs:
           IPA=$(ls build/ArmaxStudio-*-ios.ipa | head -n 1)
           gh release create "${GITHUB_REF_NAME}" "$IPA" build/SHA256SUMS \
             --title "ArmaxStudio ${GITHUB_REF_NAME} (iOS .ipa)" \
-            --notes "Compilación nativa de ArmaxStudio para iOS/iPadOS (.ipa). Firmado ad-hoc para SideStore, AltStore, Sideloadly, Feather o KSign."
+            --notes "Compilación nativa de ArmaxStudio (Rust Luau VM + rbx_binary + SwiftUI/SceneKit). Firmado ad-hoc para SideStore, AltStore, Sideloadly, Feather o KSign."

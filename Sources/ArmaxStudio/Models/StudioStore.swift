@@ -301,10 +301,9 @@ final class StudioStore: ObservableObject {
         activeAnimations.removeAll()
         moveInput = .zero
         isPlaying = true
-        log("=== Play Mode iniciado ===", level: .info)
+        log("=== Play Mode iniciado (Luau VM real) ===", level: .info)
 
-        let runner = ScriptRunner()
-        let result = runner.executeAllScripts(in: project)
+        let result = ArmaxCoreBridge.runLuau(project: project)
         for line in result.logs {
             log(line.message, level: line.level)
         }
@@ -328,7 +327,7 @@ final class StudioStore: ObservableObject {
         log("=== Play Mode detenido (escena restaurada) ===", level: .info)
     }
 
-    // MARK: - RBXLX Import / Export
+    // MARK: - RBXL / RBXLX Import & Export (Rust rbx_binary + rbx_xml)
 
     func importRBXLX(from url: URL) {
         let accessed = url.startAccessingSecurityScopedResource()
@@ -336,13 +335,30 @@ final class StudioStore: ObservableObject {
         do {
             let data = try Data(contentsOf: url)
             let name = url.deletingPathExtension().lastPathComponent
-            let imported = try RbxlxCodec.decode(data: data, fallbackName: name)
+            let imported = try ArmaxCoreBridge.importPlace(data: data, fallbackName: name)
             projects.insert(imported, at: 0)
             storage.save(imported)
             openProject(imported)
-            log("Importado archivo .rbxlx: \(name) (\(imported.nodes.count) objetos)", level: .info)
+            log("Importado \(url.lastPathComponent): \(imported.nodes.count) objetos (Rust rbx_binary/rbx_xml)", level: .info)
         } catch {
-            log("Error importando .rbxlx: \(error.localizedDescription)", level: .error)
+            log("Error importando archivo: \(error.localizedDescription)", level: .error)
+        }
+    }
+
+    func exportActiveProjectRBXL() -> URL? {
+        guard let project = activeProject, let data = ArmaxCoreBridge.exportRBXL(project: project) else {
+            log("Error exportando binario .rbxl", level: .error)
+            return nil
+        }
+        let safeName = project.name.replacingOccurrences(of: "/", with: "_")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(safeName).rbxl")
+        do {
+            try data.write(to: url, options: .atomic)
+            log("Exportado binario \(safeName).rbxl (\(data.count) bytes)", level: .info)
+            return url
+        } catch {
+            log("Error guardando .rbxl: \(error.localizedDescription)", level: .error)
+            return nil
         }
     }
 

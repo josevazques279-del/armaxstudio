@@ -1,13 +1,23 @@
 #!/usr/bin/env bash
-# Builds ArmaxStudio for iOS as an ad-hoc signed sideloadable .ipa.
-# Requires macOS with Xcode and xcodegen.
+# Builds ArmaxStudio 2.0 (Rust Luau VM + rbx_binary core + SwiftUI/SceneKit iOS app)
+# as an ad-hoc signed sideloadable .ipa. Requires macOS with Xcode, Rust, and xcodegen.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
-VERSION="${ARMAX_VERSION:-1.0.0}"
+VERSION="${ARMAX_VERSION:-2.0.0}"
 BUILD_NUM="${IOS_BUILD_NUMBER:-1}"
 BUNDLE_ID="${IOS_BUNDLE_ID:-io.github.josevazques279-del.armaxstudio}"
+
+export IPHONEOS_DEPLOYMENT_TARGET=16.0
+
+echo "==> Building Rust core (armax_core: Luau VM + rbx_binary + rbx_xml) for aarch64-apple-ios"
+rustup target add aarch64-apple-ios >/dev/null 2>&1 || true
+cargo build --manifest-path "$ROOT/core/Cargo.toml" --release --target aarch64-apple-ios
+
+OUT="$ROOT/build"
+mkdir -p "$OUT/rust-lib"
+cp "$ROOT/core/target/aarch64-apple-ios/release/libarmax_core.a" "$OUT/rust-lib/libarmax_core.a"
 
 # Ensure Assets.xcassets has a valid 1024x1024 AppIcon PNG if none was placed yet.
 ICON_PATH="$ROOT/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
@@ -19,7 +29,6 @@ raw = bytearray()
 for y in range(h):
     raw.append(0)
     for x in range(w):
-        # Clean dark slate to cyan gradient with centered geometric cube
         cx, cy = abs(x - 512), abs(y - 512)
         if cx < 240 and cy < 240:
             r, g, b = 26, 178, 240
@@ -47,10 +56,8 @@ fi
 
 xcodegen generate --spec "$ROOT/project.yml"
 
-OUT="$ROOT/build"
 DERIVED="$OUT/derived"
 rm -rf "$DERIVED"
-mkdir -p "$OUT"
 
 xcodebuild \
     -project "$ROOT/ArmaxStudio.xcodeproj" \
@@ -75,7 +82,6 @@ rm -rf "$PAYLOAD_DIR"
 mkdir -p "$PAYLOAD_DIR/Payload"
 cp -R "$BUILT_APP" "$PAYLOAD_DIR/Payload/ArmaxStudio.app"
 
-# Ad-hoc sign for compatibility with SideStore, AltStore, Sideloadly, Feather, KSign & TrollStore.
 codesign --force --sign - "$PAYLOAD_DIR/Payload/ArmaxStudio.app"
 codesign --verify --strict "$PAYLOAD_DIR/Payload/ArmaxStudio.app"
 

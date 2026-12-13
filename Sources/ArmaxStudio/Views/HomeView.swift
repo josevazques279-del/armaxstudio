@@ -28,9 +28,9 @@ struct HomeView: View {
                                 .foregroundColor(.white)
                         }
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("ArmaxStudio")
+                            Text("ArmaxStudio 2.0")
                                 .font(.title2.bold())
-                            Text("Editor 3D nativo para iOS • Sin telemetría")
+                            Text(ArmaxCoreBridge.version())
                                 .font(.caption)
                                 .foregroundColor(.secondary)
                         }
@@ -38,7 +38,7 @@ struct HomeView: View {
                         Button {
                             showImporter = true
                         } label: {
-                            Label("Importar .rbxlx", systemImage: "square.and.arrow.down")
+                            Label("Importar .rbxl", systemImage: "square.and.arrow.down")
                                 .font(.subheadline.weight(.semibold))
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 8)

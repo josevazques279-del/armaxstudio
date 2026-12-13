@@ -251,10 +251,17 @@ struct StudioProject: Identifiable, Codable, Equatable {
             kind: .script,
             parentId: sss.id,
             scriptSource: """
-            -- ArmaxStudio Script (Luau-inspired)
-            print("ArmaxStudio Play iniciado!")
-            -- Prueba agregar un Part llamado "Spinner" y descomenta:
-            -- spin("Spinner", 0, 90, 0)
+            -- Luau real ejecutado en ArmaxCore (Rust + mlua)
+            print("ArmaxStudio 2.0 Luau VM iniciado!")
+            for i = 1, 3 do
+                local p = Instance.new("Part")
+                p.Name = "LuauBlock" .. tostring(i)
+                p.Size = Vector3.new(3, 3, 3)
+                p.Position = Vector3.new(i * 5, 2 + i, -6)
+                p.Color = Color3.fromRGB(20, 190, 255)
+                p.Material = "Neon"
+            end
+            spin("LuauBlock2", 0, 90, 0)
             """
         )
 
