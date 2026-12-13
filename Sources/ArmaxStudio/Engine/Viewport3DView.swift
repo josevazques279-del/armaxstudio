@@ -27,21 +27,26 @@ struct Viewport3DView: UIViewRepresentable {
 
     func updateUIView(_ uiView: SCNView, context: Context) {
         context.coordinator.store = store
+        context.coordinator.updateRenderSnapshot(
+            isPlaying: store.isPlaying,
+            moveInput: store.moveInput,
+            animations: store.activeAnimations
+        )
         uiView.allowsCameraControl = !store.isPlaying
 
         if context.coordinator.lastRevision != store.sceneRevision || context.coordinator.lastIsPlaying != store.isPlaying {
             context.coordinator.syncScene(store: store)
         }
         if context.coordinator.lastSelectedId != store.selectedNodeId {
-            context.coordinator.updateSelectionHighlight(selectedId: store.selectedNodeId)
+            context.coordinator.updateSelectionHighlight(selectedId: store.selectedNodeId, isPlaying: store.isPlaying)
         }
         if context.coordinator.lastFocusNonce != store.focusCameraNonce {
             context.coordinator.lastFocusNonce = store.focusCameraNonce
-            context.coordinator.focusOnSelected()
+            context.coordinator.focusOnSelected(selectedId: store.selectedNodeId)
         }
         if context.coordinator.lastJumpNonce != store.jumpTriggerNonce {
             context.coordinator.lastJumpNonce = store.jumpTriggerNonce
-            context.coordinator.triggerJump()
+            context.coordinator.triggerJump(isPlaying: store.isPlaying)
         }
     }
 
@@ -55,6 +60,13 @@ struct Viewport3DView: UIViewRepresentable {
         var lastIsPlaying: Bool = false
         var lastFocusNonce: Int = 0
         var lastJumpNonce: Int = 0
+
+        // Thread-safe render snapshot read on SceneKit's render callback
+        private let stateLock = NSLock()
+        private var renderIsPlaying: Bool = false
+        private var renderMoveInput: CGVector = .zero
+        private var renderAnimations: [ScriptAnimation] = []
+        private var renderNameToNode: [String: SCNNode] = [:]
 
         private let worldRoot = SCNNode()
         private let cameraNode = SCNNode()
@@ -71,6 +83,14 @@ struct Viewport3DView: UIViewRepresentable {
             self.store = store
             super.init()
             setupBaseScene()
+        }
+
+        func updateRenderSnapshot(isPlaying: Bool, moveInput: CGVector, animations: [ScriptAnimation]) {
+            stateLock.lock()
+            renderIsPlaying = isPlaying
+            renderMoveInput = moveInput
+            renderAnimations = animations
+            stateLock.unlock()
         }
 
         private func setupBaseScene() {
@@ -101,6 +121,7 @@ struct Viewport3DView: UIViewRepresentable {
             scene.rootNode.addChildNode(ambientNode)
         }
 
+        @MainActor
         func syncScene(store: StudioStore) {
             lastRevision = store.sceneRevision
             lastIsPlaying = store.isPlaying
@@ -112,21 +133,31 @@ struct Viewport3DView: UIViewRepresentable {
             baseYLookup.removeAll()
             playerNode = nil
 
-            guard let project = store.activeProject else { return }
-            applyLighting(project.lighting)
+            var nameMap: [String: SCNNode] = [:]
+            if let project = store.activeProject {
+                applyLighting(project.lighting)
 
-            for item in project.nodes where item.kind.is3DObject {
-                let scnNode = makeSceneNode(for: item, physicsActive: store.isPlaying)
-                worldRoot.addChildNode(scnNode)
-                nodeLookup[item.id] = scnNode
-                baseYLookup[item.name] = item.position.y
+                for item in project.nodes where item.kind.is3DObject {
+                    let scnNode = makeSceneNode(for: item, physicsActive: store.isPlaying)
+                    worldRoot.addChildNode(scnNode)
+                    nodeLookup[item.id] = scnNode
+                    baseYLookup[item.name] = item.position.y
+                    nameMap[item.name] = scnNode
+                }
+
+                if store.isPlaying {
+                    spawnPlayer(in: project)
+                } else {
+                    updateSelectionHighlight(selectedId: store.selectedNodeId, isPlaying: false)
+                }
             }
 
-            if store.isPlaying {
-                spawnPlayer(in: project)
-            } else {
-                updateSelectionHighlight(selectedId: store.selectedNodeId)
-            }
+            stateLock.lock()
+            renderIsPlaying = store.isPlaying
+            renderMoveInput = store.moveInput
+            renderAnimations = store.activeAnimations
+            renderNameToNode = nameMap
+            stateLock.unlock()
         }
 
         private func applyLighting(_ settings: LightingSettings) {
@@ -182,7 +213,7 @@ struct Viewport3DView: UIViewRepresentable {
                 light.attenuationEndDistance = CGFloat(item.lightRange)
                 node.light = light
 
-                if !store.isPlaying {
+                if !physicsActive {
                     let gizmo = SCNSphere(radius: 0.45)
                     let mat = SCNMaterial()
                     mat.diffuse.contents = item.color.uiColor
@@ -285,19 +316,19 @@ struct Viewport3DView: UIViewRepresentable {
             playerNode = player
         }
 
-        func triggerJump() {
-            guard store.isPlaying, let body = playerNode?.physicsBody else { return }
+        func triggerJump(isPlaying: Bool) {
+            guard isPlaying, let body = playerNode?.physicsBody else { return }
             if abs(body.velocity.y) < 0.6 {
                 body.applyForce(SCNVector3(0, 12.5, 0), asImpulse: true)
             }
         }
 
-        func updateSelectionHighlight(selectedId: UUID?) {
+        func updateSelectionHighlight(selectedId: UUID?, isPlaying: Bool) {
             lastSelectedId = selectedId
             selectionWireNode?.removeFromParentNode()
             selectionWireNode = nil
 
-            guard !store.isPlaying, let id = selectedId, let target = nodeLookup[id] else { return }
+            guard !isPlaying, let id = selectedId, let target = nodeLookup[id] else { return }
             let (minB, maxB) = target.boundingBox
             let w = CGFloat(maxB.x - minB.x) + 0.14
             let h = CGFloat(maxB.y - minB.y) + 0.14
@@ -321,8 +352,8 @@ struct Viewport3DView: UIViewRepresentable {
             selectionWireNode = wire
         }
 
-        func focusOnSelected() {
-            guard let id = store.selectedNodeId, let target = nodeLookup[id], let view = scnView else { return }
+        func focusOnSelected(selectedId: UUID?) {
+            guard let id = selectedId, let target = nodeLookup[id], let view = scnView else { return }
             let pos = target.position
             SCNTransaction.begin()
             SCNTransaction.animationDuration = 0.35
@@ -331,22 +362,28 @@ struct Viewport3DView: UIViewRepresentable {
             SCNTransaction.commit()
         }
 
+        @MainActor
         @objc func handleTap(_ gesture: UITapGestureRecognizer) {
             guard !store.isPlaying, let view = scnView else { return }
             let pt = gesture.location(in: view)
             let hits = view.hitTest(pt, options: [SCNHitTestOption.searchMode: SCNHitTestSearchMode.closest.rawValue])
             for hit in hits {
                 if let name = hit.node.name, let uuid = UUID(uuidString: name) {
-                    Task { @MainActor in
-                        self.store.selectedNodeId = uuid
-                    }
+                    self.store.selectedNodeId = uuid
                     return
                 }
             }
         }
 
         func renderer(_ renderer: SCNSceneRenderer, updateAtTime time: TimeInterval) {
-            guard store.isPlaying else { return }
+            stateLock.lock()
+            let playing = renderIsPlaying
+            let input = renderMoveInput
+            let animations = renderAnimations
+            let nameMap = renderNameToNode
+            stateLock.unlock()
+
+            guard playing else { return }
             let dt: Float
             if lastUpdateTime == 0 {
                 dt = 1.0 / 60.0
@@ -356,11 +393,10 @@ struct Viewport3DView: UIViewRepresentable {
             lastUpdateTime = time
             playElapsed += TimeInterval(dt)
 
-            // Apply player movement from virtual joystick
             if let player = playerNode, let body = player.physicsBody {
                 let speed: Float = 11.0
-                let vx = Float(store.moveInput.dx) * speed
-                let vz = Float(store.moveInput.dy) * speed
+                let vx = Float(input.dx) * speed
+                let vz = Float(input.dy) * speed
                 body.velocity = SCNVector3(vx, body.velocity.y, vz)
 
                 let p = player.presentation.position
@@ -374,21 +410,16 @@ struct Viewport3DView: UIViewRepresentable {
                 scnView?.pointOfView = cameraNode
             }
 
-            // Apply live ArmaxScript animations
-            guard let project = store.activeProject else { return }
-            for anim in store.activeAnimations {
+            for anim in animations {
                 switch anim {
                 case let .spin(nodeName, rx, ry, rz):
-                    if let model = project.nodes.first(where: { $0.name == nodeName }),
-                       let scn = nodeLookup[model.id] {
+                    if let scn = nameMap[nodeName] {
                         scn.eulerAngles.x += rx * (.pi / 180) * dt
                         scn.eulerAngles.y += ry * (.pi / 180) * dt
                         scn.eulerAngles.z += rz * (.pi / 180) * dt
                     }
                 case let .bob(nodeName, amplitude, speed):
-                    if let model = project.nodes.first(where: { $0.name == nodeName }),
-                       let scn = nodeLookup[model.id],
-                       let baseY = baseYLookup[nodeName] {
+                    if let scn = nameMap[nodeName], let baseY = baseYLookup[nodeName] {
                         scn.position.y = baseY + sin(Float(playElapsed) * speed) * amplitude
                     }
                 }
